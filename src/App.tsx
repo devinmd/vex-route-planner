@@ -33,7 +33,7 @@ function App() {
   const [points, setPoints] = useState<Point[]>([])
   const [nextId, setNextId] = useState(0)
   const [image, setImage] = useState<HTMLImageElement | null>(null)
-  const [fieldImageSrc, setFieldImageSrc] = useState<string>('override_skills')
+  const [fieldImageSrc, setFieldImageSrc] = useState<string>('override_h2h')
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
