@@ -761,6 +761,39 @@ function App() {
     ))
   }
 
+  // Arrow keys nudge the selected point 1in in the direction pressed, as seen on screen (so it respects field rotation)
+  useEffect(() => {
+    const screenDirections: Record<string, { x: number; y: number }> = {
+      ArrowUp: { x: 0, y: -1 },
+      ArrowDown: { x: 0, y: 1 },
+      ArrowLeft: { x: -1, y: 0 },
+      ArrowRight: { x: 1, y: 0 }
+    }
+
+    const handleArrowKey = (e: KeyboardEvent) => {
+      const dir = screenDirections[e.key]
+      if (!dir || selectedId === null || e.metaKey || e.ctrlKey || e.altKey) return
+
+      // Leave arrows alone while typing in or adjusting a form control
+      const active = document.activeElement as HTMLElement | null
+      if (active && (['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) || active.isContentEditable)) return
+
+      const point = points.find(p => p.id === selectedId)
+      if (!point) return
+      e.preventDefault()
+
+      // Screen direction -> field-pixel direction (undo the view rotation), then pixel y -> field y (flipped)
+      const rad = (fieldRotation * Math.PI) / 180
+      const pixelDx = Math.round(dir.x * Math.cos(rad) + dir.y * Math.sin(rad))
+      const pixelDy = Math.round(-dir.x * Math.sin(rad) + dir.y * Math.cos(rad))
+      const round1 = (v: number) => Math.round(v * 10) / 10
+      updateSelectedPointFieldCoords(round1(point.fieldX + pixelDx), round1(point.fieldY - pixelDy))
+    }
+
+    window.addEventListener('keydown', handleArrowKey)
+    return () => window.removeEventListener('keydown', handleArrowKey)
+  }, [selectedId, points, fieldRotation, activeTabId])
+
   // Get robot position and rotation along the path
   const getRobotPositionAndRotation = (progress: number) => {
     if (points.length === 0) return null
