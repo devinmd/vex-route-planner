@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import './App.css'
-import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, FlipHorizontal, FlipVertical, Globe, GripVertical, Magnet, Pause, Play, Plus, RotateCw, Spline, X } from 'lucide-react'
+import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, FlipHorizontal, FlipVertical, Globe, GripVertical, Magnet, Pause, Play, Plus, RotateCcw, RotateCw, Spline, X } from 'lucide-react'
 import { Analytics } from "@vercel/analytics/react"
 import { fieldImages } from './constants'
-import type { Auton, Point } from './types'
+import type { Auton, CodeLine, Point } from './types'
+import { applyCodeEdit, codeText, normalizeCode, pointIdFromKey, syncCode } from './codeSync'
 import { createAuton, loadAutons, nextAutonName, normalizeRotation, saveAutons } from './autons'
 import { NumberInput } from './components/NumberInput'
 import { IconButton } from './components/IconButton'
@@ -13,6 +14,7 @@ import { Checkbox } from './components/Checkbox'
 const MIN_PANEL_WIDTH = 220
 const BOT_WIDTH_STORAGE_KEY = 'botWidth'
 const DEFAULT_BOT_WIDTH = 14
+const CODE_LINE_HEIGHT = 18
 
 function PanelToggle({ collapsed, side, onToggle }: { collapsed: boolean; side: 'left' | 'right'; onToggle: () => void }) {
   // Chevron points toward the direction the panel will move: collapsing a left panel points left, expanding points right.
@@ -121,8 +123,8 @@ function App() {
     resetPlayback()
   }
 
-  const addTab = (name?: string, newPoints?: Point[], rotation?: number) => {
-    const tab = createAuton(name ?? nextAutonName(tabs), newPoints, rotation)
+  const addTab = (name?: string, newPoints?: Point[], rotation?: number, code?: CodeLine[]) => {
+    const tab = createAuton(name ?? nextAutonName(tabs), newPoints, rotation, code)
     setTabs(prev => [...prev, tab])
     setActiveTabId(tab.id)
     setSelectedId(tab.points[0]?.id ?? null)
@@ -216,23 +218,56 @@ function App() {
     }
   }
 
+  // Code generated from the route; each line is keyed by its point so user edits can follow it
   const generatedCodeLines = useMemo(() => {
     if (points.length === 0) return []
-    const lines: { line: string; pointIndex: number | null }[] = []
+    const lines: { key: string; text: string }[] = []
     points.forEach((point, index) => {
       const x = Math.round(point.fieldX * 10) / 10
       const y = Math.round(point.fieldY * 10) / 10
       if (index === 0) {
         const theta = Math.round(getEffectiveTheta(0) * 10) / 10
-        lines.push({ line: `chassis.setPose(${x}, ${y}, ${theta});`, pointIndex: index })
+        lines.push({ key: `${point.id}:pose`, text: `chassis.setPose(${x}, ${y}, ${theta});` })
       } else {
-        lines.push({ line: "\n", pointIndex: -1 })
-        lines.push({ line: `chassis.turnToPoint(${x}, ${y}, 500, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);`, pointIndex: index })
-        lines.push({ line: `chassis.moveToPoint(${x}, ${y}, ${point.timeout}, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);`, pointIndex: index })
+        lines.push({ key: `${point.id}:gap`, text: '' })
+        lines.push({ key: `${point.id}:turn`, text: `chassis.turnToPoint(${x}, ${y}, 500, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);` })
+        lines.push({ key: `${point.id}:move`, text: `chassis.moveToPoint(${x}, ${y}, ${point.timeout}, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);` })
       }
     })
     return lines
   }, [points])
+
+  // What the Code panel shows: generated code merged with the user's edits
+  const codeLines = useMemo(() => syncCode(activeTab.code, generatedCodeLines), [activeTab.code, generatedCodeLines])
+  const codeIsCustomized = codeText(codeLines) !== codeText(generatedCodeLines)
+  const codeEditorRef = useRef<HTMLTextAreaElement>(null)
+  const setCode = (next: CodeLine[] | undefined) =>
+    setTabs(prev => prev.map(t => {
+      if (t.id !== activeTabId) return t
+      const updated = { ...t, code: next }
+      if (!next) delete updated.code
+      return updated
+    }))
+  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setCode(applyCodeEdit(codeLines, e.target.value))
+    keepCaretVisible(e.target)
+  }
+  // Clicking or moving the caret onto a generated line selects that point
+  const selectPointAtCaret = (el: HTMLTextAreaElement) => {
+    const lineIndex = el.value.slice(0, el.selectionStart).split('\n').length - 1
+    const pointId = pointIdFromKey(codeLines[lineIndex]?.key ?? null)
+    if (pointId !== null && points.some(p => p.id === pointId)) setSelectedId(pointId)
+  }
+  // The textarea is as tall as its text, so scroll the panel ourselves to follow the caret
+  const keepCaretVisible = (el: HTMLTextAreaElement) => {
+    const scroller = el.closest('#code-preview')
+    if (!scroller) return
+    const lineIndex = el.value.slice(0, el.selectionStart).split('\n').length - 1
+    const caretTop = el.getBoundingClientRect().top + lineIndex * CODE_LINE_HEIGHT
+    const box = scroller.getBoundingClientRect()
+    if (caretTop < box.top) scroller.scrollBy(0, caretTop - box.top)
+    else if (caretTop + CODE_LINE_HEIGHT > box.bottom) scroller.scrollBy(0, caretTop + CODE_LINE_HEIGHT - box.bottom)
+  }
 
   const rafRef = useRef<number | null>(null)
   const lastTimeRef = useRef<number | null>(null)
@@ -1025,7 +1060,7 @@ function App() {
           </div>
           <button
             onClick={() => {
-              const dataStr = JSON.stringify({ name: activeTab.name, rotation: fieldRotation, points }, null, 2)
+              const dataStr = JSON.stringify({ name: activeTab.name, rotation: fieldRotation, points, ...(activeTab.code ? { code: activeTab.code } : {}) }, null, 2)
               const dataBlob = new Blob([dataStr], { type: 'application/json' })
               const url = URL.createObjectURL(dataBlob)
               const link = document.createElement('a')
@@ -1069,7 +1104,8 @@ function App() {
                         importedPoints.map((point: Point, index: number) => (
                           index === 0 ? { ...point, timeout: 0 } : point
                         )),
-                        normalizeRotation(Array.isArray(data) ? 0 : data?.rotation)
+                        normalizeRotation(Array.isArray(data) ? 0 : data?.rotation),
+                        Array.isArray(data) ? undefined : normalizeCode(data?.code)
                       )
                     }
                   } catch (err) {
@@ -1198,32 +1234,40 @@ function App() {
               </div>
             </div>
             <div className="container" id="code-preview">
-              <h3>Code</h3>
-              <pre style={{ backgroundColor: 'transparent', lineHeight: '1.5' }}>
-                {generatedCodeLines.map((item, i) => {
-                  const selectedPointIndex = selectedId !== null ? points.findIndex(p => p.id === selectedId) : -1
-                  const isHighlighted = item.pointIndex === selectedPointIndex && selectedPointIndex !== -1
-                  return (
-                    <span
-                      key={i}
-                      onClick={() => {
-                        if (item.pointIndex !== null) {
-                          setSelectedId(points[item.pointIndex].id)
-                        }
-                      }}
-                      style={{
-                        backgroundColor: isHighlighted ? '#20408080' : 'transparent',
-                        display: 'block',
-                        borderRadius: '0.25rem',
-                        cursor: item.pointIndex !== null ? 'pointer' : 'default',
-                        padding: '0 0.25rem'
-                      }}
-                    >
-                      {item.line}
-                    </span>
-                  )
-                })}
-              </pre>
+              <div className="code-header">
+                <h3>Code</h3>
+                {codeIsCustomized && (
+                  <button className="code-reset" onClick={() => setCode(undefined)} title="Discard your edits and regenerate the code from the route">
+                    <RotateCcw size={14} /> Reset
+                  </button>
+                )}
+              </div>
+              <div className="code-editor">
+                <pre className="code-backdrop" aria-hidden="true">
+                  {codeLines.map((line, i) => {
+                    const pointId = pointIdFromKey(line.key)
+                    const isHighlighted = pointId !== null && pointId === selectedId && !line.key?.endsWith(':gap')
+                    return (
+                      <span key={i} className={isHighlighted ? 'code-line highlighted' : 'code-line'}>
+                        {line.text}
+                      </span>
+                    )
+                  })}
+                </pre>
+                <textarea
+                  ref={codeEditorRef}
+                  className="code-input"
+                  value={codeText(codeLines)}
+                  onChange={handleCodeChange}
+                  onClick={(e) => selectPointAtCaret(e.currentTarget)}
+                  onKeyUp={(e) => {
+                    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) selectPointAtCaret(e.currentTarget)
+                  }}
+                  spellCheck={false}
+                  wrap="off"
+                  aria-label="Autonomous code"
+                />
+              </div>
             </div>
           </div>
 

@@ -1,4 +1,5 @@
-import type { Auton, Point } from './types'
+import type { Auton, CodeLine, Point } from './types'
+import { normalizeCode } from './codeSync'
 
 const STORAGE_KEY = 'vex-route-builder:autons'
 
@@ -36,14 +37,15 @@ export function normalizeRotation(value: unknown): number {
   return typeof value === 'number' && [0, 90, 180, 270].includes(value) ? value : 0
 }
 
-export function createAuton(name: string, points?: Point[], rotation = 0): Auton {
+export function createAuton(name: string, points?: Point[], rotation = 0, code?: CodeLine[]): Auton {
   const pts = points ?? [createDefaultPoint()]
   return {
     id: createId(),
     name,
     points: pts,
     nextId: Math.max(-1, ...pts.map(p => p.id)) + 1,
-    rotation: normalizeRotation(rotation)
+    rotation: normalizeRotation(rotation),
+    ...(code ? { code } : {})
   }
 }
 
@@ -67,7 +69,8 @@ function normalizeAuton(value: unknown): Auton | null {
     name: v.name,
     points: v.points,
     nextId: typeof v.nextId === 'number' && v.nextId > maxId ? v.nextId : maxId + 1,
-    rotation: normalizeRotation(v.rotation)
+    rotation: normalizeRotation(v.rotation),
+    ...(normalizeCode(v.code) ? { code: normalizeCode(v.code) } : {})
   }
 }
 

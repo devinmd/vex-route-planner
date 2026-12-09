@@ -12,12 +12,19 @@ export interface Point {
   forwards: boolean; // true=forwards, false=backwards
 }
 
+export interface CodeLine {
+  key: string | null; // generated lines are keyed by point ("<id>:turn"); lines the user added have no key
+  text: string;
+  gen: string; // what the generator last produced for this line, to tell if the user edited it
+}
+
 export interface Auton {
   id: string;
   name: string;
   points: Point[];
   nextId: number;
   rotation: number; // field view rotation in degrees: 0, 90, 180 or 270
+  code?: CodeLine[]; // user-edited code; absent while the code is purely generated
 }
 
 export interface NumberInputProps {
