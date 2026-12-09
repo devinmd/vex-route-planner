@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import './App.css'
-import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, FlipHorizontal, FlipVertical, Globe, GripVertical, Magnet, Pause, Play, Plus, RotateCcw, RotateCw, Spline, X } from 'lucide-react'
+import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, Copy, FlipHorizontal, FlipVertical, Globe, GripVertical, Magnet, Pause, Play, Plus, RotateCcw, RotateCw, Spline, X } from 'lucide-react'
 import { Analytics } from "@vercel/analytics/react"
 import { fieldImages } from './constants'
 import type { Auton, CodeLine, Point } from './types'
@@ -52,6 +52,8 @@ function App() {
     setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, rotation: next } : t))
   const [editingTabId, setEditingTabId] = useState<string | null>(null)
   const [editingTabName, setEditingTabName] = useState<string>('')
+  const [dragTabId, setDragTabId] = useState<string | null>(null)
+  const [dragOverTabId, setDragOverTabId] = useState<string | null>(null)
   const [image, setImage] = useState<HTMLImageElement | null>(null)
   const [fieldImageSrc, setFieldImageSrc] = useState<string>('override_h2h')
   const [draggingId, setDraggingId] = useState<number | null>(null)
@@ -129,6 +131,45 @@ function App() {
     setActiveTabId(tab.id)
     setSelectedId(tab.points[0]?.id ?? null)
     resetPlayback()
+  }
+
+  // Copy an auton (points, rotation and edited code) into a new tab right after the original
+  const duplicateTab = (id: string) => {
+    const source = tabs.find(t => t.id === id)
+    if (!source) return
+    const baseName = `${source.name} copy`
+    let name = baseName
+    for (let n = 2; tabs.some(t => t.name === name); n++) name = `${baseName} ${n}`
+    const copy = {
+      ...createAuton(name, structuredClone(source.points), source.rotation, source.code ? structuredClone(source.code) : undefined),
+      nextId: source.nextId
+    }
+    setTabs(prev => {
+      const index = prev.findIndex(t => t.id === id)
+      return [...prev.slice(0, index + 1), copy, ...prev.slice(index + 1)]
+    })
+    setActiveTabId(copy.id)
+    setSelectedId(copy.points[0]?.id ?? null)
+    resetPlayback()
+  }
+
+  // Move a tab to the position of another tab
+  const reorderTab = (fromId: string, toId: string) => {
+    if (fromId === toId) return
+    setTabs(prev => {
+      const from = prev.findIndex(t => t.id === fromId)
+      const to = prev.findIndex(t => t.id === toId)
+      if (from === -1 || to === -1) return prev
+      const next = [...prev]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
+  }
+
+  const endTabDrag = () => {
+    setDragTabId(null)
+    setDragOverTabId(null)
   }
 
   const closeTab = (id: string) => {
@@ -1134,13 +1175,38 @@ function App() {
               key={tab.id}
               role="tab"
               aria-selected={tab.id === activeTabId}
-              className={`tab ${tab.id === activeTabId ? 'active' : ''}`}
+              className={[
+                'tab',
+                tab.id === activeTabId ? 'active' : '',
+                dragTabId === tab.id ? 'dragging' : '',
+                dragTabId !== null && dragOverTabId === tab.id && dragTabId !== tab.id
+                  ? (tabs.findIndex(t => t.id === dragTabId) > tabs.findIndex(t => t.id === tab.id) ? 'drop-before' : 'drop-after')
+                  : ''
+              ].filter(Boolean).join(' ')}
+              draggable={editingTabId !== tab.id}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', tab.id)
+                setDragTabId(tab.id)
+              }}
+              onDragOver={(e) => {
+                if (dragTabId === null) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                if (dragOverTabId !== tab.id) setDragOverTabId(tab.id)
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                if (dragTabId !== null) reorderTab(dragTabId, tab.id)
+                endTabDrag()
+              }}
+              onDragEnd={endTabDrag}
               onClick={() => switchTab(tab.id)}
               onDoubleClick={() => {
                 setEditingTabId(tab.id)
                 setEditingTabName(tab.name)
               }}
-              title="Double-click to rename"
+              title="Drag to reorder, double-click to rename"
             >
               {editingTabId === tab.id ? (
                 <input
@@ -1158,19 +1224,32 @@ function App() {
               ) : (
                 <span className="tab-name">{tab.name}</span>
               )}
-              {tabs.length > 1 && (
+              <div className="tab-actions">
                 <button
-                  className="tab-close"
-                  aria-label={`Delete ${tab.name}`}
-                  title="Delete auton"
+                  className="tab-action"
+                  aria-label={`Duplicate ${tab.name}`}
+                  title="Duplicate auton"
                   onClick={(e) => {
                     e.stopPropagation()
-                    closeTab(tab.id)
+                    duplicateTab(tab.id)
                   }}
                 >
-                  <X size={14} />
+                  <Copy size={14} />
                 </button>
-              )}
+                {tabs.length > 1 && (
+                  <button
+                    className="tab-action"
+                    aria-label={`Delete ${tab.name}`}
+                    title="Delete auton"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      closeTab(tab.id)
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             </div>
           ))}
           <button className="tab-add" aria-label="New auton" title="New auton" onClick={() => addTab()}>

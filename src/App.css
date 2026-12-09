@@ -436,7 +436,15 @@ input[type="number"] {
   outline: none;
 }
 
-.tab-close {
+.tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  /* the 14px icon sits 0.3125rem inside its box; pull the box out so the icon is as far from the edge as the text is on the other side */
+  margin-right: -0.3125rem;
+}
+
+.tab-action {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -449,12 +457,23 @@ input[type="number"] {
   border-radius: 0.375rem;
   color: inherit;
   line-height: 1;
-  /* the 14px icon sits 0.3125rem inside its box; pull the box out so the icon is as far from the edge as the text is on the other side */
-  margin-right: -0.3125rem;
 }
 
-.tab-close:hover {
+.tab-action:hover {
   background-color: var(--bg-l2);
+}
+
+/* Dragging a tab to reorder it */
+.tab.dragging {
+  opacity: 0.4;
+}
+
+.tab.drop-before {
+  box-shadow: -3px 0 0 0 #4a7fe0;
+}
+
+.tab.drop-after {
+  box-shadow: 3px 0 0 0 #4a7fe0;
 }
 
 .tab-add {
