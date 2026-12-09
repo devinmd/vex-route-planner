@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import './App.css'
-import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, FlipHorizontal, FlipVertical, Globe, Magnet, Pause, Play, Spline } from 'lucide-react'
+import { ArrowBigRight, ArrowLeft, ArrowRight, Bot, ChevronLeft, ChevronRight, FlipHorizontal, FlipVertical, Globe, GripVertical, Magnet, Pause, Play, Plus, RotateCw, Spline, X } from 'lucide-react'
 import { Analytics } from "@vercel/analytics/react"
 import { fieldImages } from './constants'
-import type { Point } from './types'
+import type { Auton, Point } from './types'
+import { createAuton, loadAutons, nextAutonName, normalizeRotation, saveAutons } from './autons'
 import { NumberInput } from './components/NumberInput'
 import { IconButton } from './components/IconButton'
 import { SelectInput } from './components/SelectInput'
@@ -32,13 +33,30 @@ function PanelToggle({ collapsed, side, onToggle }: { collapsed: boolean; side: 
 
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [points, setPoints] = useState<Point[]>([])
-  const [nextId, setNextId] = useState(0)
+  // Autons (one per tab). The active one is edited through `points` / `nextId`, and every change is autosaved.
+  const [initialStore] = useState(loadAutons)
+  const [tabs, setTabs] = useState<Auton[]>(initialStore.tabs)
+  const [activeTabId, setActiveTabId] = useState<string>(initialStore.activeId)
+  const activeTab = tabs.find(t => t.id === activeTabId) ?? tabs[0]
+  const points = activeTab.points
+  const nextId = activeTab.nextId
+  const setPoints = (next: Point[]) =>
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, points: next } : t))
+  const setNextId = (next: number) =>
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, nextId: next } : t))
+  // Field view rotation is stored with each auton
+  const fieldRotation = activeTab.rotation
+  const setFieldRotation = (next: number) =>
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, rotation: next } : t))
+  const [editingTabId, setEditingTabId] = useState<string | null>(null)
+  const [editingTabName, setEditingTabName] = useState<string>('')
   const [image, setImage] = useState<HTMLImageElement | null>(null)
   const [fieldImageSrc, setFieldImageSrc] = useState<string>('override_h2h')
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(
+    () => (initialStore.tabs.find(t => t.id === initialStore.activeId) ?? initialStore.tabs[0]).points[0]?.id ?? null
+  )
   const [robotProgress, setRobotProgress] = useState<number>(0)
   const [stopwatchMs, setStopwatchMs] = useState<number>(0)
   const [hoveredPathProgress, setHoveredPathProgress] = useState<number | null>(null)
@@ -59,7 +77,80 @@ function App() {
   const [showLines, setShowLines] = useState<boolean>(true)
   const [showGuideCoordinates, setShowGuideCoordinates] = useState<boolean>(true)
   const [snapToWholeInch, setSnapToWholeInch] = useState<boolean>(true)
-  const hasInitializedDefaultPoint = useRef(false)
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
+  const [mouseFieldPos, setMouseFieldPos] = useState<{ x: number; y: number } | null>(null)
+
+  // Autosave every auton (and which one is open) whenever anything changes
+  useEffect(() => {
+    saveAutons({ tabs, activeId: activeTabId })
+  }, [tabs, activeTabId])
+
+  // Move the point at `from` to position `to` in the route
+  const reorderPoint = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= points.length || to >= points.length) return
+    const oldFirstId = points[0].id
+    const reordered = [...points]
+    const [moved] = reordered.splice(from, 1)
+    reordered.splice(to, 0, moved)
+    // The first point is the start pose so it never waits; a former start point needs a real timeout now
+    setPoints(reordered.map((p, i) => {
+      if (i === 0) return { ...p, timeout: 0 }
+      if (p.id === oldFirstId && p.timeout === 0) return { ...p, timeout: 1000 }
+      return p
+    }))
+  }
+
+  const endPointDrag = () => {
+    setDragIndex(null)
+    setDragOverIndex(null)
+  }
+
+  const resetPlayback = () => {
+    setIsRunning(false)
+    setStopwatchMs(0)
+    setRobotProgress(0)
+    setHoveredPathProgress(null)
+  }
+
+  const switchTab = (id: string) => {
+    const target = tabs.find(t => t.id === id)
+    if (!target || id === activeTabId) return
+    setActiveTabId(id)
+    setSelectedId(target.points[0]?.id ?? null)
+    resetPlayback()
+  }
+
+  const addTab = (name?: string, newPoints?: Point[], rotation?: number) => {
+    const tab = createAuton(name ?? nextAutonName(tabs), newPoints, rotation)
+    setTabs(prev => [...prev, tab])
+    setActiveTabId(tab.id)
+    setSelectedId(tab.points[0]?.id ?? null)
+    resetPlayback()
+  }
+
+  const closeTab = (id: string) => {
+    if (tabs.length <= 1) return
+    const index = tabs.findIndex(t => t.id === id)
+    if (index === -1) return
+    if (!window.confirm(`Delete "${tabs[index].name}"? This can't be undone.`)) return
+    const remaining = tabs.filter(t => t.id !== id)
+    setTabs(remaining)
+    if (id === activeTabId) {
+      const next = remaining[Math.min(index, remaining.length - 1)]
+      setActiveTabId(next.id)
+      setSelectedId(next.points[0]?.id ?? null)
+      resetPlayback()
+    }
+  }
+
+  const commitTabRename = () => {
+    const name = editingTabName.trim()
+    if (editingTabId !== null && name !== '') {
+      setTabs(prev => prev.map(t => t.id === editingTabId ? { ...t, name } : t))
+    }
+    setEditingTabId(null)
+  }
 
   // Remember the bot width between visits
   useEffect(() => {
@@ -179,29 +270,6 @@ function App() {
         canvas.width = img.width
         canvas.height = img.height
       }
-
-      if (!hasInitializedDefaultPoint.current) {
-        const fieldPixelSize = 1932
-        const fieldInchSize = 144
-        const wallPadding = (img.width - fieldPixelSize) / 2
-        const center = wallPadding + fieldPixelSize / 2
-        const pixelsPerInch = fieldPixelSize / fieldInchSize
-
-        setPoints([{
-          x: center + (-62 * pixelsPerInch),
-          y: center - (14 * pixelsPerInch),
-          fieldX: -62,
-          fieldY: 14,
-          id: 0,
-          theta: 55,
-          timeout: 0,
-          speed: 127,
-          forwards: true
-        }])
-        setNextId(1)
-        setSelectedId(0)
-        hasInitializedDefaultPoint.current = true
-      }
     }
   }, [fieldImageSrc])
 
@@ -213,6 +281,25 @@ function App() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+
+    // Everything is drawn in unrotated field-pixel space; the view rotation is a canvas transform.
+    const rotationRad = (fieldRotation * Math.PI) / 180
+    const viewCenter = image.width / 2
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.save()
+    ctx.translate(viewCenter, viewCenter)
+    ctx.rotate(rotationRad)
+    ctx.translate(-viewCenter, -viewCenter)
+
+    // Text stays upright whatever the view rotation is
+    const fillTextUpright = (text: string, x: number, y: number) => {
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(-rotationRad)
+      ctx.fillText(text, 0, 0)
+      ctx.restore()
+    }
 
     // Draw background image
     ctx.drawImage(image, 0, 0)
@@ -233,28 +320,32 @@ function App() {
     }
 
     if (showGuideCoordinates) {
-      const offset = 3;
+      const edge = 72 - 3
 
       ctx.fillStyle = "#FFFF00"
       ctx.font = 'bold 40px Arial'
       ctx.textBaseline = 'middle'
 
-      ctx.textAlign = 'center'
-      ctx.fillText("(0, 0)", fieldToPixelCoords(0, 0).x, fieldToPixelCoords(0, 0).y)
-      ctx.fillText("180°", fieldToPixelCoords(0, 0).x, fieldToPixelCoords(0, -72 + offset).y)
-      ctx.fillText("0°", fieldToPixelCoords(0, 0).x, fieldToPixelCoords(0, 72 - offset).y)
+      // Align each label toward the side of the screen it sits on so it stays inside the canvas at any rotation
+      const drawGuide = (text: string, fx: number, fy: number) => {
+        const p = fieldToPixelCoords(fx, fy)
+        const dx = p.x - viewCenter
+        const dy = p.y - viewCenter
+        const screenX = viewCenter + dx * Math.cos(rotationRad) - dy * Math.sin(rotationRad)
+        const rel = (screenX - viewCenter) / viewCenter
+        ctx.textAlign = rel < -0.4 ? 'left' : rel > 0.4 ? 'right' : 'center'
+        fillTextUpright(text, p.x, p.y)
+      }
 
-
-      ctx.textAlign = 'left'
-      ctx.fillText("(-72, 72)", fieldToPixelCoords(-72 + offset, 72).x, fieldToPixelCoords(-72, 72 - offset).y)
-      ctx.fillText("(-72, -72)", fieldToPixelCoords(-72 + offset, -72).x, fieldToPixelCoords(-72, -72 + offset).y)
-      ctx.fillText("270°", fieldToPixelCoords(-72 + offset, 0).x, fieldToPixelCoords(0, 0).y)
-
-      ctx.textAlign = 'right'
-      ctx.fillText("(72, 72)", fieldToPixelCoords(72 - offset, 72).x, fieldToPixelCoords(72, 72 - offset).y)
-      ctx.fillText("(72, -72)", fieldToPixelCoords(72 - offset, -72).x, fieldToPixelCoords(72, -72 + offset).y)
-      ctx.fillText("90°", fieldToPixelCoords(72 - offset, 0).x, fieldToPixelCoords(0, 0).y)
-
+      drawGuide("(0, 0)", 0, 0)
+      drawGuide("180°", 0, -edge)
+      drawGuide("0°", 0, edge)
+      drawGuide("(-72, 72)", -edge, edge)
+      drawGuide("(-72, -72)", -edge, -edge)
+      drawGuide("270°", -edge, 0)
+      drawGuide("(72, 72)", edge, edge)
+      drawGuide("(72, -72)", edge, -edge)
+      drawGuide("90°", edge, 0)
     }
 
     // Draw points (center at field coords)
@@ -292,7 +383,7 @@ function App() {
       ctx.font = 'bold 40px Arial'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText((index).toString(), center.x, center.y)
+      fillTextUpright((index).toString(), center.x, center.y)
     })
 
     // Draw exit-direction arrows at each point (pointing toward the next point)
@@ -456,7 +547,8 @@ function App() {
       ctx.fill()
       ctx.restore()
     }
-  }, [image, points, hoveredId, selectedId, robotProgress, hoveredPathProgress, lastHoveredProgress, botLength, botWidth, showBot, showLines, showArrows, isRunning, showGuideCoordinates])
+    ctx.restore()
+  }, [fieldRotation, image, points, hoveredId, selectedId, robotProgress, hoveredPathProgress, lastHoveredProgress, botLength, botWidth, showBot, showLines, showArrows, isRunning, showGuideCoordinates])
 
   // Calculate the duration of a segment from field distance and its speed percentage.
   const getSegmentDurationMs = (index: number) => {
@@ -585,7 +677,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedId, points])
+  }, [selectedId, points, activeTabId])
 
   // Log points whenever they change
   useEffect(() => {
@@ -605,9 +697,17 @@ function App() {
     const scaleX = canvas.width / rect.width
     const scaleY = canvas.height / rect.height
 
+    const x = mouseX * scaleX
+    const y = mouseY * scaleY
+
+    // Undo the view rotation so coordinates are in unrotated field-pixel space
+    const rad = (fieldRotation * Math.PI) / 180
+    const c = canvas.width / 2
+    const dx = x - c
+    const dy = y - c
     return {
-      x: mouseX * scaleX,
-      y: mouseY * scaleY
+      x: c + dx * Math.cos(rad) + dy * Math.sin(rad),
+      y: c - dx * Math.sin(rad) + dy * Math.cos(rad)
     }
   }
 
@@ -783,9 +883,9 @@ function App() {
     } else {
       const { fieldX, fieldY } = pixelToFieldCoords(x, y)
 
-      // Round field coordinates to 2 decimal places and place the point
-      const fieldXR = Math.round(fieldX * 10) / 10
-      const fieldYR = Math.round(fieldY * 10) / 10
+      // Snap to the nearest inch when Snap is on, otherwise round to 0.1in
+      const fieldXR = snapToWholeInch ? Math.round(fieldX) : Math.round(fieldX * 10) / 10
+      const fieldYR = snapToWholeInch ? Math.round(fieldY) : Math.round(fieldY * 10) / 10
 
       // Convert back to pixel coordinates so the point is drawn exactly at the rounded field coords
       const { x: px, y: py } = fieldToPixelCoords(fieldXR, fieldYR)
@@ -828,6 +928,9 @@ function App() {
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const { x, y } = getCanvasCoords(e)
 
+    const hoverField = pixelToFieldCoords(x, y)
+    setMouseFieldPos({ x: hoverField.fieldX, y: hoverField.fieldY })
+
     // Check for hover on points
     const hoveredPoint = points.find(
       p => Math.hypot(p.x - x, p.y - y) < POINT_RADIUS
@@ -867,6 +970,7 @@ function App() {
 
   // Handle mouse leave
   const handleMouseLeave = () => {
+    setMouseFieldPos(null)
     setHoveredId(null)
     setHoveredPathProgress(null)
     setDraggingId(null)
@@ -888,7 +992,7 @@ function App() {
           </div>
           <button
             onClick={() => {
-              const dataStr = JSON.stringify(points, null, 2)
+              const dataStr = JSON.stringify({ name: activeTab.name, rotation: fieldRotation, points }, null, 2)
               const dataBlob = new Blob([dataStr], { type: 'application/json' })
               const url = URL.createObjectURL(dataBlob)
               const link = document.createElement('a')
@@ -918,21 +1022,29 @@ function App() {
                 const reader = new FileReader()
                 reader.onload = (event) => {
                   try {
-                    const importedPoints = JSON.parse(event.target?.result as string)
+                    // Files are { name, rotation, points }; older exports are a bare array of points
+                    const data = JSON.parse(event.target?.result as string)
+                    const importedPoints = Array.isArray(data) ? data : data?.points
                     if (Array.isArray(importedPoints)) {
-                      setPoints(importedPoints.map((point: Point, index: number) => (
-                        index === 0 ? { ...point, timeout: 0 } : point
-                      )))
-                      setSelectedId(null)
-                      // Reset nextId to be higher than all imported ids
-                      const maxId = Math.max(...importedPoints.map((p: Point) => p.id), -1)
-                      setNextId(maxId + 1)
+                      const fileName = file.name.replace(/\.json$/i, '')
+                      const name = !Array.isArray(data) && typeof data?.name === 'string' && data.name.trim() !== ''
+                        ? data.name.trim()
+                        : fileName
+                      // Import into its own tab so the current auton isn't overwritten
+                      addTab(
+                        name,
+                        importedPoints.map((point: Point, index: number) => (
+                          index === 0 ? { ...point, timeout: 0 } : point
+                        )),
+                        normalizeRotation(Array.isArray(data) ? 0 : data?.rotation)
+                      )
                     }
                   } catch (err) {
                     alert('Failed to parse JSON file')
                   }
                 }
                 reader.readAsText(file)
+                e.target.value = ''
               }
             }}
           />
@@ -945,6 +1057,55 @@ function App() {
             }}
           >
             Import Route from JSON
+          </button>
+        </div>
+        <div id="tabbar" role="tablist" aria-label="Autons">
+          {tabs.map(tab => (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={tab.id === activeTabId}
+              className={`tab ${tab.id === activeTabId ? 'active' : ''}`}
+              onClick={() => switchTab(tab.id)}
+              onDoubleClick={() => {
+                setEditingTabId(tab.id)
+                setEditingTabName(tab.name)
+              }}
+              title="Double-click to rename"
+            >
+              {editingTabId === tab.id ? (
+                <input
+                  autoFocus
+                  value={editingTabName}
+                  onChange={(e) => setEditingTabName(e.target.value)}
+                  onFocus={(e) => e.target.select()}
+                  onBlur={commitTabRename}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitTabRename()
+                    if (e.key === 'Escape') setEditingTabId(null)
+                  }}
+                />
+              ) : (
+                <span className="tab-name">{tab.name}</span>
+              )}
+              {tabs.length > 1 && (
+                <button
+                  className="tab-close"
+                  aria-label={`Delete ${tab.name}`}
+                  title="Delete auton"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    closeTab(tab.id)
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          ))}
+          <button className="tab-add" aria-label="New auton" title="New auton" onClick={() => addTab()}>
+            <Plus size={16} />
           </button>
         </div>
         <div id="main" className={isResizing ? 'resizing' : ''}>
@@ -962,11 +1123,37 @@ function App() {
                 {points.map((point, index) => (
                   <div
                     key={point.id}
-                    className={`point-item ${selectedId === point.id ? 'selected' : ''}`}
+                    className={[
+                      'point-item',
+                      selectedId === point.id ? 'selected' : '',
+                      dragIndex === index ? 'dragging' : '',
+                      dragIndex !== null && dragOverIndex === index && dragIndex !== index
+                        ? (dragIndex > index ? 'drop-above' : 'drop-below')
+                        : ''
+                    ].join(' ')}
                     onClick={() => setSelectedId(point.id)}
                     style={{ cursor: 'pointer' }}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', String(index))
+                      setDragIndex(index)
+                    }}
+                    onDragOver={(e) => {
+                      if (dragIndex === null) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      if (dragOverIndex !== index) setDragOverIndex(index)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragIndex !== null) reorderPoint(dragIndex, index)
+                      endPointDrag()
+                    }}
+                    onDragEnd={endPointDrag}
                   >
-                    <span><strong>{point.id}.</strong></span>
+                    <GripVertical size={14} className="point-grip" />
+                    <span><strong>{index}.</strong></span>
                     <span>{Math.round(point.fieldX * 10) / 10}</span>
                     <span>{Math.round(point.fieldY * 10) / 10}</span>
                     <span>{Math.round(getEffectiveTheta(index) * 10) / 10}°</span>
@@ -1027,6 +1214,11 @@ function App() {
               style={{ cursor: draggingId !== null ? 'grabbing' : hoveredId !== null ? 'grab' : 'crosshair' }}
               aria-label="VEX field canvas"
             />
+            <div className="mouse-coords">
+              {mouseFieldPos
+                ? `X ${mouseFieldPos.x.toFixed(1)}  Y ${mouseFieldPos.y.toFixed(1)}`
+                : 'X —  Y —'}
+            </div>
           </div>
 
           <div
@@ -1122,7 +1314,7 @@ function App() {
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <IconButton
                   onClick={() => {
                     setPoints(points.map(p => ({
@@ -1144,6 +1336,11 @@ function App() {
                   }}
                   icon={FlipVertical}
                   text="Flip Y"
+                />
+                <IconButton
+                  onClick={() => setFieldRotation((fieldRotation + 90) % 360)}
+                  icon={RotateCw}
+                  text="Rotate Field"
                 />
               </div>
             </div>
@@ -1342,11 +1539,6 @@ function App() {
         </div>
         <div id="footer">
           <div> &copy; 2026 </div>
-          <a target='_blank' href="https://github.com/devinmd/vex-route-planner">Source Code</a>
-          <div>Made by ASIJ's 901A</div>
-          <div id="contact-btn" onClick={() => { alert('Contact me at the following for any questions, comments, concerns, feedback, bugs, feature requests, etc:\n\ndevin@drako.net\n27drakod@asij.ac.jp') }}>Contact</div>
-          <div id="contact-btn" onClick={() => { alert('VEX Route Builder v1.0\nInspired by path.jerryio.com') }}>About</div>
-
         </div>
       </div>
     </>

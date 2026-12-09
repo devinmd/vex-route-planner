@@ -12,6 +12,14 @@ export interface Point {
   forwards: boolean; // true=forwards, false=backwards
 }
 
+export interface Auton {
+  id: string;
+  name: string;
+  points: Point[];
+  nextId: number;
+  rotation: number; // field view rotation in degrees: 0, 90, 180 or 270
+}
+
 export interface NumberInputProps {
   label: string;
   value: number;

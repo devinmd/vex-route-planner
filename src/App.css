@@ -11,7 +11,7 @@
 }
 
 #main {
-  height: calc(100vh - 3rem - 2rem);
+  height: calc(100vh - 3rem - var(--tabbar-height) - 2rem);
   display: flex;
   justify-self: center;
   width: 100vw;
@@ -296,4 +296,145 @@ input[type="number"] {
 #right-panel .container {
   flex: none;
   overflow: visible;
+}
+
+/* Auton tabs */
+#app {
+  --tabbar-height: 3.25rem;
+}
+
+#tabbar {
+  width: 100%;
+  height: var(--tabbar-height);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 1rem;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--bg-l2);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.tab,
+.tab-add {
+  flex: none;
+  height: 2.25rem;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  color: var(--text-faded);
+  font-size: 15px;
+  font-weight: 500;
+  transition: 50ms;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tab:hover,
+.tab-add:hover {
+  color: var(--text);
+  background-color: var(--bg-l1);
+}
+
+.tab.active {
+  color: var(--text);
+  background-color: #20408080;
+}
+
+.tab-name {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab input {
+  width: 9rem;
+  height: 1.75rem;
+  box-sizing: border-box;
+  padding: 0 0.5rem;
+  background-color: var(--bg);
+  border: 1px solid var(--bg-l3);
+  border-radius: 0.375rem;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  outline: none;
+}
+
+.tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0.375rem;
+  color: inherit;
+  line-height: 1;
+  /* the 14px icon sits 0.3125rem inside its box; pull the box out so the icon is as far from the edge as the text is on the other side */
+  margin-right: -0.3125rem;
+}
+
+.tab-close:hover {
+  background-color: var(--bg-l2);
+}
+
+.tab-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background-color: transparent;
+  line-height: 1;
+}
+
+/* Live mouse position over the field */
+.mouse-coords {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: 1;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.5rem;
+  background-color: var(--bg-l1);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* Drag-to-reorder in the points list */
+.point-grip {
+  flex: none;
+  color: var(--text-faded);
+  cursor: grab;
+}
+
+.point-item.dragging {
+  opacity: 0.4;
+}
+
+.point-item.drop-above {
+  box-shadow: 0 -2px 0 0 var(--bg-l3);
+}
+
+.point-item.drop-below {
+  box-shadow: 0 2px 0 0 var(--bg-l3);
 }
