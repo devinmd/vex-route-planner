@@ -565,18 +565,23 @@ function App() {
       ctx.lineTo(frontX, frontY)
       ctx.stroke()
 
-      // Draw the arrowhead at the end of the line
+      // Draw the arrowhead at the end of the line. When driving backwards the head is flipped
+      // (pointing back toward the center) and its base sits on the front face, so it stays inside the bot.
+      const isBackwards = arrowAngle !== robotData.rotation
+      const headInset = isBackwards ? robotHeadPx * Math.cos(ARROW_HEAD_ANGLE) : 0
+      const tipX = frontX - Math.cos(robotData.rotation) * headInset
+      const tipY = frontY - Math.sin(robotData.rotation) * headInset
       ctx.save()
       ctx.fillStyle = ARROW_COLOR
       ctx.beginPath()
-      ctx.moveTo(frontX, frontY)
+      ctx.moveTo(tipX, tipY)
       ctx.lineTo(
-        frontX - robotHeadPx * Math.cos(arrowAngle - ARROW_HEAD_ANGLE),
-        frontY - robotHeadPx * Math.sin(arrowAngle - ARROW_HEAD_ANGLE)
+        tipX - robotHeadPx * Math.cos(arrowAngle - ARROW_HEAD_ANGLE),
+        tipY - robotHeadPx * Math.sin(arrowAngle - ARROW_HEAD_ANGLE)
       )
       ctx.lineTo(
-        frontX - robotHeadPx * Math.cos(arrowAngle + ARROW_HEAD_ANGLE),
-        frontY - robotHeadPx * Math.sin(arrowAngle + ARROW_HEAD_ANGLE)
+        tipX - robotHeadPx * Math.cos(arrowAngle + ARROW_HEAD_ANGLE),
+        tipY - robotHeadPx * Math.sin(arrowAngle + ARROW_HEAD_ANGLE)
       )
       ctx.closePath()
       ctx.fill()
