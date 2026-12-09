@@ -10,6 +10,8 @@ import { SelectInput } from './components/SelectInput'
 import { Checkbox } from './components/Checkbox'
 
 const MIN_PANEL_WIDTH = 220
+const BOT_WIDTH_STORAGE_KEY = 'botWidth'
+const DEFAULT_BOT_WIDTH = 14
 
 function PanelToggle({ collapsed, side, onToggle }: { collapsed: boolean; side: 'left' | 'right'; onToggle: () => void }) {
   // Chevron points toward the direction the panel will move: collapsing a left panel points left, expanding points right.
@@ -41,7 +43,14 @@ function App() {
   const [stopwatchMs, setStopwatchMs] = useState<number>(0)
   const [hoveredPathProgress, setHoveredPathProgress] = useState<number | null>(null)
   const [lastHoveredProgress, setLastHoveredProgress] = useState<number>(0)
-  const [botWidth, setBotWidth] = useState<number>(14)
+  const [botWidth, setBotWidth] = useState<number>(() => {
+    try {
+      const saved = parseFloat(localStorage.getItem(BOT_WIDTH_STORAGE_KEY) ?? '')
+      return Number.isFinite(saved) && saved >= 1 ? saved : DEFAULT_BOT_WIDTH
+    } catch {
+      return DEFAULT_BOT_WIDTH
+    }
+  })
   const [botLength, setBotLength] = useState<number>(15)
   const [maxSpeed, setMaxSpeed] = useState<number>(28.8)
   const [isRunning, setIsRunning] = useState<boolean>(false)
@@ -51,6 +60,15 @@ function App() {
   const [showGuideCoordinates, setShowGuideCoordinates] = useState<boolean>(true)
   const [snapToWholeInch, setSnapToWholeInch] = useState<boolean>(true)
   const hasInitializedDefaultPoint = useRef(false)
+
+  // Remember the bot width between visits
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOT_WIDTH_STORAGE_KEY, String(botWidth))
+    } catch {
+      // storage unavailable (private mode, blocked); the setting just won't persist
+    }
+  }, [botWidth])
   const [leftWidth, setLeftWidth] = useState<number>(600)
   const [rightWidth, setRightWidth] = useState<number>(340)
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false)
@@ -118,8 +136,8 @@ function App() {
         lines.push({ line: `chassis.setPose(${x}, ${y}, ${theta});`, pointIndex: index })
       } else {
         lines.push({ line: "\n", pointIndex: -1 })
-        lines.push({ line: `chassis.turnToPoint(${x}, ${y}, 500, {.forwards=${point.forwards}, .maxSpeed=${point.speed}}, false);`, pointIndex: index })
-        lines.push({ line: `chassis.moveToPoint(${x}, ${y}, ${point.timeout}, {.forwards=${point.forwards}, .maxSpeed=${point.speed}}, false);`, pointIndex: index })
+        lines.push({ line: `chassis.turnToPoint(${x}, ${y}, 500, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);`, pointIndex: index })
+        lines.push({ line: `chassis.moveToPoint(${x}, ${y}, ${point.timeout}, {.forwards=${point.forwards}, .maxSpeed=${point.speed}, .minSpeed=0, .earlyExitRange=0}, false);`, pointIndex: index })
       }
     })
     return lines
